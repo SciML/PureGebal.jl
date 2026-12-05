@@ -36,6 +36,8 @@ const FAMILIES = (
         @testset "$name / $T" begin
             lossy = 0
             total = 0
+            worse = 0
+            firstbad = nothing
             for _ in 1:150
                 n = rand(rng, 2:12)
                 A = gen(rng, T, n)
@@ -46,22 +48,33 @@ const FAMILIES = (
                 balance!(B, ws)
                 @test all(isfinite, B)
                 @test all(isfinite, ws.scale)
+                # The exact round trip is unconditional, so it is checked on
+                # every matrix. Gating it on the comparison below left three of
+                # the five families asserting nothing at all, because that
+                # branch never fires for them.
+                recovered = unbalance!(copy(B), ws)
+                if recovered != A
+                    lossy += 1
+                    firstbad === nothing && (firstbad = (copy(A), copy(ws.scale)))
+                end
                 # Compare the achieved balance against LAPACK on the *same*
                 # matrix. An absolute bound is not the invariant here: GEBAL
                 # deliberately declines to scale when doing so would overflow, so
                 # tens of octaves of residual imbalance are correct on full-range
-                # input -- LAPACK leaves exactly the same. What must never happen
-                # is coming out measurably worse without preserving the original
-                # matrix exactly. PureGebal may decline a LAPACK scaling step
-                # when that step would irreversibly round a subnormal component.
+                # input -- LAPACK leaves exactly the same. Coming out measurably
+                # worse is acceptable only because the original is preserved
+                # exactly, which the round trip above already pins. PureGebal may
+                # decline a LAPACK scaling step when that step would irreversibly
+                # round a subnormal component.
                 Bl, _, _, _ = lapack_balance(A)
-                if imbalance(B) > imbalance(Bl) + 1.0e-9
-                    recovered = unbalance!(copy(B), ws)
-                    recovered == A || (lossy += 1)
-                end
+                imbalance(B) > imbalance(Bl) + 1.0e-9 && (worse += 1)
             end
             @test total > 0
-            @test lossy == 0
+            @test lossy == 0 || error(
+                "unbalance! lost $lossy of $total round trips on $name/$T " *
+                    "($worse measurably worse balanced than LAPACK); first failing " *
+                    "matrix $(firstbad[1]) with scale $(firstbad[2])"
+            )
         end
     end
 end
@@ -97,6 +110,44 @@ end
         balance!(B, ws)
         @test unbalance!(copy(B), ws) == A
     end
+end
+
+# Each scale factor is held inside `(sfmin1, sfmax1)` individually, so a pair of
+# them can stand `sfmax1^2` apart, and no Float64 holds that ratio. Forming the
+# ratio before applying it then turns a finite entry into `Inf`, an exact zero
+# into `NaN` from `0 * Inf`, and an entry whose ratio underflows into a signed
+# zero. The randomized families above do not reach this: the scale pair has to
+# straddle the whole range at once, which took tens of thousands of draws to
+# find, so both cases are pinned here as literals.
+@testset "unbalancing survives a net scale ratio outside the range" begin
+    A = [-exp2(-744.0) -exp2(-1051.0); -exp2(1003.0) exp2(-862.0)]
+    B = copy(A)
+    ws = GebalWorkspace(B)
+    balance!(B, ws)
+    @test isinf(ws.scale[2] / ws.scale[1])
+    @test issubnormal(ws.scale[1] / ws.scale[2])
+    recovered = unbalance!(copy(B), ws)
+    @test all(isfinite, recovered)
+    @test recovered == A
+
+    C = [
+        -exp2(-285.0) exp2(935.0) 0.0
+        0.0 -exp2(148.0) exp2(653.0)
+        -exp2(-1020.0) -exp2(-117.0) 0.0
+    ]
+    D = copy(C)
+    wsc = GebalWorkspace(D)
+    balance!(D, wsc)
+    @test isinf(wsc.scale[1] / wsc.scale[3])
+    @test iszero(wsc.scale[3] / wsc.scale[1])
+    recovered_c = unbalance!(copy(D), wsc)
+    @test !any(isnan, recovered_c)
+    # `C[1, 3]` is an exact zero where the ratio overflows, and `C[3, 1]` is a
+    # subnormal whose ratio underflows, so these two entries are the ones that
+    # used to come back as `NaN` and as `-0.0`.
+    @test recovered_c[1, 3] === 0.0
+    @test recovered_c[3, 1] == -8.900295434028806e-308
+    @test recovered_c == C
 end
 
 @testset "integer zeros and BigFloat boundary norms" begin

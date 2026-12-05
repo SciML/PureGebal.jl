@@ -629,8 +629,18 @@ function unbalance!(X::AbstractMatrix, ws::GebalWorkspace)
             X[j, i] /= s[i]
         end
         for j in ilo:ihi
-            if s[i] != s[j]
-                X[i, j] *= s[i] / s[j]
+            s[i] == s[j] && continue
+            ratio = s[i] / s[j]
+            if isfinite(ratio) && !iszero(ratio)
+                X[i, j] *= ratio
+            else
+                # Each scale factor is held inside `(sfmin1, sfmax1)`, so their
+                # ratio can reach `sfmax1^2` and is then not representable even
+                # where the scaled entry is. An overflowed ratio forces
+                # `s[i] > 1 > s[j]` and an underflowed one `s[i] < 1 < s[j]`, so
+                # both factors push the same way and applying them one at a time
+                # cannot land outside the final magnitude.
+                X[i, j] = X[i, j] * s[i] / s[j]
             end
         end
     end
