@@ -30,6 +30,22 @@ const FAMILIES = (
     ),
 )
 
+# Does LAPACK's own transform on this matrix lose anything? Rebuild a workspace
+# from the `(ilo, ihi, scale)` it reports and send its balanced matrix back
+# through `unbalance!`. Where nothing is lost the two libraries face the same
+# problem and PureGebal has to balance at least as well; where something is,
+# LAPACK bought its balance by rounding an entry away, which is the trade this
+# package declines, so on that matrix the comparison settles nothing.
+function lapack_balance_is_exact(A, Bl, ilo, ihi, scale)
+    all(isfinite, Bl) || return false
+    all(x -> isfinite(x) && !iszero(x), @view(scale[ilo:ihi])) || return false
+    ws = GebalWorkspace(A)
+    ws.ilo = ilo
+    ws.ihi = ihi
+    copyto!(ws.scale, scale)
+    return unbalance!(copy(Bl), ws) == A
+end
+
 @testset "extreme-magnitude input stays finite and balanced" begin
     rng = Random.Xoshiro(31337)
     for (name, gen) in FAMILIES, T in (Float64, ComplexF64)
@@ -37,6 +53,7 @@ const FAMILIES = (
             lossy = 0
             total = 0
             worse = 0
+            comparable = 0
             firstbad = nothing
             for _ in 1:150
                 n = rand(rng, 2:12)
@@ -48,32 +65,36 @@ const FAMILIES = (
                 balance!(B, ws)
                 @test all(isfinite, B)
                 @test all(isfinite, ws.scale)
-                # The exact round trip is unconditional, so it is checked on
-                # every matrix. Gating it on the comparison below left three of
-                # the five families asserting nothing at all, because that
-                # branch never fires for them.
+                # The exact round trip holds for every matrix, so it is checked
+                # on every matrix rather than from behind the comparison below.
                 recovered = unbalance!(copy(B), ws)
                 if recovered != A
                     lossy += 1
                     firstbad === nothing && (firstbad = (copy(A), copy(ws.scale)))
                 end
-                # Compare the achieved balance against LAPACK on the *same*
-                # matrix. An absolute bound is not the invariant here: GEBAL
-                # deliberately declines to scale when doing so would overflow, so
-                # tens of octaves of residual imbalance are correct on full-range
-                # input -- LAPACK leaves exactly the same. Coming out measurably
-                # worse is acceptable only because the original is preserved
-                # exactly, which the round trip above already pins. PureGebal may
-                # decline a LAPACK scaling step when that step would irreversibly
-                # round a subnormal component.
-                Bl, _, _, _ = lapack_balance(A)
-                imbalance(B) > imbalance(Bl) + 1.0e-9 && (worse += 1)
+                # Balance quality against LAPACK on the *same* matrix. An
+                # absolute bound is not the invariant here: GEBAL declines to
+                # scale when doing so would overflow, so tens of octaves of
+                # residual imbalance are correct on full-range input and LAPACK
+                # leaves exactly the same. What must never happen is coming out
+                # measurably worse than a reference that lost nothing, which is
+                # how a dropped overflow guard shows itself and the one thing
+                # here a balancer that did nothing at all would fail.
+                Bl, ilo, ihi, scale = lapack_balance(A)
+                if lapack_balance_is_exact(A, Bl, ilo, ihi, scale)
+                    comparable += 1
+                    imbalance(B) > imbalance(Bl) + 1.0e-9 && (worse += 1)
+                end
             end
             @test total > 0
+            @test comparable > 0
             @test lossy == 0 || error(
-                "unbalance! lost $lossy of $total round trips on $name/$T " *
-                    "($worse measurably worse balanced than LAPACK); first failing " *
-                    "matrix $(firstbad[1]) with scale $(firstbad[2])"
+                "unbalance! lost $lossy of $total round trips on $name/$T; " *
+                    "first failing matrix $(firstbad[1]) with scale $(firstbad[2])"
+            )
+            @test worse == 0 || error(
+                "balanced $worse of $comparable matrices on $name/$T measurably " *
+                    "worse than a LAPACK transform that lost nothing"
             )
         end
     end
@@ -142,9 +163,9 @@ end
     @test iszero(wsc.scale[3] / wsc.scale[1])
     recovered_c = unbalance!(copy(D), wsc)
     @test !any(isnan, recovered_c)
-    # `C[1, 3]` is an exact zero where the ratio overflows, and `C[3, 1]` is a
-    # subnormal whose ratio underflows, so these two entries are the ones that
-    # used to come back as `NaN` and as `-0.0`.
+    # `C[1, 3]` is an exact zero at an overflowing net factor, which is `0 * Inf`
+    # if that factor is formed before it is applied, and `C[3, 1]` is a subnormal
+    # at an underflowing one, which is then a signed zero.
     @test recovered_c[1, 3] === 0.0
     @test recovered_c[3, 1] == -8.900295434028806e-308
     @test recovered_c == C
