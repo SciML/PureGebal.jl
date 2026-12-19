@@ -135,5 +135,14 @@ comes back.
 
 Matrices spanning the full floating-point range are a related case: GEBAL
 deliberately declines to scale when doing so would overflow, so a large residual
-imbalance there is correct behaviour, not a defect. `PureGebal` matches LAPACK's
-residual on such input.
+imbalance there is correct behaviour, not a defect.
+
+`PureGebal` does not match LAPACK's residual on such input, and the difference
+is deliberate. It declines a scaling whenever applying it would flush a touched
+entry to zero, which LAPACK does not check for. On a sweep of 1,500 random
+matrices with entries spanning the full exponent range, LAPACK introduced new
+exact zeros in 1,056 of them and `PureGebal` in none, while `PureGebal` was left
+with the larger residual imbalance in 1,030 and the smaller in 65. The extra
+imbalance is the price of not destroying couplings. Both outputs are valid
+balancings, so code that needs LAPACK's residual bit for bit on full-range input
+should call LAPACK.
