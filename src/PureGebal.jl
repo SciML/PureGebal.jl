@@ -430,17 +430,40 @@ function _scale_block!(A, s::Vector{R}, n::Int, ilo::Int, ihi::Int) where {R}
             row_cmax = zero(R)
             # One pass over squared magnitudes. `abs2` is branch-free and, for a
             # complex element type, avoids the per-element `sqrt` that `abs` and
-            # `hypot` pay; the component max rides along to make the over/underflow
-            # recovery below possible. Nothing here is conditional on `j`, so the
-            # pass stays vectorized across every row of every convergence sweep.
-            @simd for j in ilo:ihi
+            # `hypot` pay; the component extrema ride along to make the
+            # over/underflow recovery below possible. The diagonal is unchanged by
+            # a similarity transform, so it is excluded from the minima by
+            # splitting the range around it and folded into the norms and maxima
+            # afterwards. Splitting is what keeps the pass branch-free: a `j == i`
+            # test inside the loop costs its vectorization on every row of every
+            # convergence sweep, which is the whole cost of the pass.
+            column_min = R(Inf)
+            row_min = R(Inf)
+            @simd for j in ilo:(i - 1)
                 cj = primalvalue(A[j, i])
                 rj = primalvalue(A[i, j])
                 column_sq += abs2(cj)
                 row_sq += abs2(rj)
                 column_cmax = max(column_cmax, _cmax(cj))
                 row_cmax = max(row_cmax, _cmax(rj))
+                column_min = min(column_min, _cmin(cj))
+                row_min = min(row_min, _cmin(rj))
             end
+            @simd for j in (i + 1):ihi
+                cj = primalvalue(A[j, i])
+                rj = primalvalue(A[i, j])
+                column_sq += abs2(cj)
+                row_sq += abs2(rj)
+                column_cmax = max(column_cmax, _cmax(cj))
+                row_cmax = max(row_cmax, _cmax(rj))
+                column_min = min(column_min, _cmin(cj))
+                row_min = min(row_min, _cmin(rj))
+            end
+            dj = primalvalue(A[i, i])
+            column_sq += abs2(dj)
+            row_sq += abs2(dj)
+            column_cmax = max(column_cmax, _cmax(dj))
+            row_cmax = max(row_cmax, _cmax(dj))
             column_norm = _norm_repair(A, ilo, ihi, i, column_sq, column_cmax, true)
             row_norm = _norm_repair(A, ilo, ihi, i, row_sq, row_cmax, false)
             (iszero(column_norm) || iszero(row_norm)) && continue
@@ -454,13 +477,6 @@ function _scale_block!(A, s::Vector{R}, n::Int, ilo::Int, ihi::Int) where {R}
             # unchanged by a similarity transform and excluded.
             column_max = column_cmax
             row_max = row_cmax
-            column_min = R(Inf)
-            row_min = R(Inf)
-            for j in ilo:ihi
-                j == i && continue
-                column_min = min(column_min, _cmin(primalvalue(A[j, i])))
-                row_min = min(row_min, _cmin(primalvalue(A[i, j])))
-            end
             for j in 1:(ilo - 1)
                 a = primalvalue(A[j, i])
                 column_max = max(column_max, _cmax(a))
@@ -542,11 +558,17 @@ function _scale_block!(A, s::Vector{R}, n::Int, ilo::Int, ihi::Int) where {R}
             converged = false
             s[i] *= f
             invf = inv(f)
-            for j in ilo:n
-                j == i || (A[i, j] *= invf)
+            @simd for j in ilo:(i - 1)
+                A[i, j] *= invf
             end
-            for j in 1:ihi
-                j == i || (A[j, i] *= f)
+            @simd for j in (i + 1):n
+                A[i, j] *= invf
+            end
+            @simd for j in 1:(i - 1)
+                A[j, i] *= f
+            end
+            @simd for j in (i + 1):ihi
+                A[j, i] *= f
             end
         end
     end
