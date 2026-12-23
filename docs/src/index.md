@@ -139,10 +139,9 @@ imbalance there is correct behaviour, not a defect.
 
 `PureGebal` does not match LAPACK's residual on such input, and the difference
 is deliberate. It declines a scaling whenever applying it would flush a touched
-entry to zero, which LAPACK does not check for. On a sweep of 1,500 random
-matrices with entries spanning the full exponent range, LAPACK introduced new
-exact zeros in 1,056 of them and `PureGebal` in none, while `PureGebal` was left
-with the larger residual imbalance in 1,030 and the smaller in 65. The extra
-imbalance is the price of not destroying couplings. Both outputs are valid
-balancings, so code that needs LAPACK's residual bit for bit on full-range input
-should call LAPACK.
+entry to zero, which LAPACK does not check for. On input spanning the full
+exponent range LAPACK can introduce new exact zeros where `PureGebal` introduces
+none, and `PureGebal` is usually left with the larger residual imbalance in
+exchange. That extra imbalance is the price of not destroying couplings. Both
+outputs are valid balancings, so code that needs LAPACK's residual bit for bit
+on full-range input should call LAPACK.
