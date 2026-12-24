@@ -470,11 +470,11 @@ function _scale_block!(A, s::Vector{R}, n::Int, ilo::Int, ihi::Int) where {R}
             if column_norm >= row_norm / radix && row_norm > column_norm / radix
                 continue
             end
-            # The norm pass carries the active-block maxima out with it, but the
-            # minima only matter once a scaling is in view, so they are gathered
-            # here instead of in the pass every row pays for. The isolated
-            # leading and trailing spans need a scan either way. The diagonal is
-            # unchanged by a similarity transform and excluded.
+            # The norm pass carries the active-block maxima and minima out with
+            # it. What is left is the isolated leading and trailing spans, which
+            # lie outside that pass and need their own scan before a scaling can
+            # be judged. The diagonal is unchanged by a similarity transform and
+            # excluded.
             column_max = column_cmax
             row_max = row_cmax
             for j in 1:(ilo - 1)
