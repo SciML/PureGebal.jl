@@ -1,4 +1,4 @@
-using SciMLTesting, PureGebal, JET, Test, LinearAlgebra
+using SciMLTesting, PureGebal, JET, Test
 
 # ExplicitImports only sees an extension module once its trigger weakdep is
 # loaded (`Base.get_extension` returns `nothing` otherwise), so loading
